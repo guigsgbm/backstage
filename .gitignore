@@ -54,3 +54,6 @@ e2e-test-report/
 
 # Cache
 .cache/
+
+# Local PostgreSQL credentials
+k8s/postgres/.env
