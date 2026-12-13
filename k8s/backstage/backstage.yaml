@@ -35,4 +35,3 @@ spec:
 #            httpGet:
 #              port: 7007
 #              path: /healthcheck
-
