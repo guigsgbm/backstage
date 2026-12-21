@@ -66,3 +66,44 @@ jobs:
             echo "$IMAGE:$TAG"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  bump:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Abrir PR de atualização no k8s-platform
+        env:
+          GH_TOKEN: ${{ secrets.K8S_PLATFORM_TOKEN }}
+          SOURCE_COMMIT: ${{ github.sha }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "::warning::K8S_PLATFORM_TOKEN não configurado; atualize a tag manualmente."
+            exit 0
+          fi
+          if [[ ! "$SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "Commit inválido" >&2
+            exit 1
+          fi
+          repo=guigsgbm/k8s-platform
+          branch="backstage-image/${SOURCE_COMMIT:0:12}"
+          file=clusters/minikube/backstage/kustomization.yaml
+          gh auth setup-git
+          gh repo clone "$repo" k8s-platform -- --quiet
+          cd k8s-platform
+          git config user.name "backstage-lab"
+          git config user.email "backstage-lab@users.noreply.github.com"
+          sed -i -E "s/^( *newTag:).*/\1 $SOURCE_COMMIT/" "$file"
+          if git diff --quiet; then
+            echo "A tag já está atualizada."
+            exit 0
+          fi
+          git checkout -b "$branch"
+          git commit -am "Update Backstage image to ${SOURCE_COMMIT:0:12}"
+          git push --force origin "$branch"
+          if [[ -z "$(gh pr list --repo "$repo" --head "$branch" --state open --json number --jq '.[0].number')" ]]; then
+            gh pr create --repo "$repo" --base main --head "$branch" \
+              --title "Update Backstage image to ${SOURCE_COMMIT:0:12}" \
+              --body "Image: ghcr.io/guigsgbm/backstage:$SOURCE_COMMIT"
+          fi

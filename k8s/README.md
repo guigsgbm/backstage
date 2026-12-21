@@ -31,7 +31,9 @@ kubectl create secret generic backstage-secrets \
 
 The `.env` files are ignored by Git. `POSTGRES_HOST=postgres` resolves to the
 PostgreSQL Service inside the `backstage` namespace. The workloads reference
-these Secrets by name, so create them before applying the deployments.
+these Secrets by name, so create them before Argo CD syncs the `backstage`
+Application. The Deployments, Services, volume and RBAC are versioned in
+`k8s-platform/clusters/minikube/backstage` and `.../apps`, not in this repository.
 
 ## Business application lab
 
@@ -112,25 +114,22 @@ with the release commit, for recovery after correcting the cause.
 
 ## Publicar e atualizar o Backstage
 
-O workflow `Publicar imagem do Backstage` constrói a imagem no GitHub Actions e a
-publica em `ghcr.io/guigsgbm/backstage`, com a tag igual ao commit. Ele roda em
-pushes na `main` que alterem o código, o `yarn.lock` ou as configurações, e pode
-ser disparado manualmente. A imagem completa aparece no resumo da execução.
+O Backstage é uma Application do Argo CD (`backstage`), que lê
+`k8s-platform/clusters/minikube/backstage`. A imagem é construída no GitHub Actions
+(`Publicar imagem do Backstage`) e publicada em `ghcr.io/guigsgbm/backstage`, com a
+tag igual ao commit. O pacote deve ser **público** para o cluster baixar a imagem sem
+credencial; o repositório é público e a imagem só contém código versionado.
 
-O pacote é privado por padrão. Na sua máquina, faça `docker login ghcr.io` uma
-vez, com um PAT classic com `read:packages`. A imagem é baixada localmente e
-carregada no Minikube, então o cluster não acessa o GHCR e o Deployment não usa
-`imagePullSecrets`.
+Depois de cada publicação, o job `bump` abre um PR no `k8s-platform` alterando
+`newTag` em `kustomization.yaml`. O merge manual do PR é o deploy: o Argo CD
+sincroniza e o Deployment é atualizado. Alterações feitas direto no cluster são
+revertidas pelo `selfHeal`.
 
-A cada atualização, com o SHA do commit publicado:
+Configuração única: crie o Secret `K8S_PLATFORM_TOKEN` no repositório
+`guigsgbm/backstage` com um PAT que possa abrir PRs no `k8s-platform`:
 
 ```sh
-IMAGE=ghcr.io/guigsgbm/backstage:SHA
-docker pull "$IMAGE"
-minikube image load "$IMAGE"
-kubectl -n backstage set image deployment/backstage backstage="$IMAGE"
-kubectl -n backstage rollout status deployment/backstage --timeout=300s
+gh secret set K8S_PLATFORM_TOKEN -R guigsgbm/backstage < PAT_FILE
 ```
 
-Use a tag, e não o `@sha256`: uma imagem carregada com `minikube image load`
-pode não manter o digest do registro, e o kubelet tentaria baixá-la.
+Sem esse Secret, o job apenas avisa e a tag precisa ser alterada manualmente.
