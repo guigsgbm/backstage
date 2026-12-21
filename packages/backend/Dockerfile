@@ -29,6 +29,9 @@ WORKDIR /app
 
 COPY --from=packages --chown=node:node /app .
 
+ARG YARN_CACHE_FOLDER=/home/node/.cache/yarn
+ARG YARN_NETWORK_CONCURRENCY=4
+ARG YARN_TASK_POOL_CONCURRENCY=2
 RUN --mount=type=cache,target=/home/node/.cache/yarn,sharing=locked,uid=1000,gid=1000 \
     yarn install --immutable
 
@@ -72,6 +75,9 @@ COPY --from=build --chown=node:node /app/yarn.lock /app/package.json /app/packag
 # plugins that define a `bin` export, the bin files need to be copied as well to
 # be linked in node_modules/.bin during yarn install.
 
+ARG YARN_CACHE_FOLDER=/home/node/.cache/yarn
+ARG YARN_NETWORK_CONCURRENCY=4
+ARG YARN_TASK_POOL_CONCURRENCY=2
 RUN --mount=type=cache,target=/home/node/.cache/yarn,sharing=locked,uid=1000,gid=1000 \
     yarn workspaces focus --all --production && rm -rf "$(yarn cache clean)"
 

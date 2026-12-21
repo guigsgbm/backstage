@@ -48,6 +48,11 @@ catalog:
       rules:
         - allow: [Template]
 
+    - type: file
+      target: ./examples/dotnet-api/template.yaml
+      rules:
+        - allow: [Template]
+
     # Local example organizational data
     - type: file
       target: ./examples/org.yaml

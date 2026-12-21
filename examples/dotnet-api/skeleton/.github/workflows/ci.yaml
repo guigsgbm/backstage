@@ -1,0 +1,101 @@
+{% raw %}
+name: CI
+
+# dev: apenas testes. release/** e hotfix/**: testes e imagem imutável.
+# A main não gera artefato; a entrega inicial é o único caso, via workflow_dispatch.
+on:
+  push:
+    branches:
+      - dev
+      - 'release/**'
+      - 'hotfix/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.event_name != 'push' || github.ref_name != 'dev' || !github.event.created
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.mode.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Testar API
+        run: dotnet test tests/WeatherApi.Tests/WeatherApi.Tests.csproj --configuration Release
+      - name: Definir publicação
+        id: mode
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          mode=none
+          if [[ "$EVENT" == push && ( "$REF_NAME" == release/* || "$REF_NAME" == hotfix/* ) ]]; then
+            mode=release
+          elif [[ "$EVENT" == workflow_dispatch && "$REF_NAME" == main ]] \
+            && grep -q '"pending"' deploy/bootstrap-state.json; then
+            mode=bootstrap
+          fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: test
+    if: needs.test.outputs.mode != 'none'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.image.outputs.name }}
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Definir imagem
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: echo "name=ghcr.io/${REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        id: build
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.image.outputs.name }}:${{ github.sha }}
+          labels: org.opencontainers.image.revision=${{ github.sha }}
+
+  bootstrap:
+    needs: [test, publish]
+    if: needs.test.outputs.mode == 'bootstrap'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Entrega inicial
+        env:
+          GH_TOKEN: ${{ secrets.LAB_GITHUB_TOKEN }}
+          IMAGE: ${{ needs.publish.outputs.image }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+          SOURCE_COMMIT: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/promote.py bootstrap
+{% endraw %}

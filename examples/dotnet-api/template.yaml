@@ -1,0 +1,89 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: dotnet-weather-api
+  title: API Weather .NET
+  description: Cria uma API .NET com CI e deploy GitOps no Minikube.
+spec:
+  owner: user:default/guest
+  type: service
+  parameters:
+    - title: Aplicação
+      required:
+        - name
+        - owner
+      properties:
+        name:
+          title: Nome
+          type: string
+          description: Nome único para o repositório e os recursos Kubernetes.
+          pattern: '^[a-z]([-a-z0-9]{0,36}[a-z0-9])?$'
+          ui:autofocus: true
+        owner:
+          title: Responsável
+          type: string
+          ui:field: OwnerPicker
+          ui:options:
+            allowedKinds:
+              - User
+              - Group
+  steps:
+    - id: fetch
+      name: Preparar API
+      action: fetch:template
+      input:
+        url: ./skeleton
+        values:
+          name: ${{ parameters.name }}
+          owner: ${{ parameters.owner }}
+    - id: publish
+      name: Criar repositório privado
+      action: publish:github
+      input:
+        repoUrl: github.com?owner=labs-guigsgbm&repo=${{ parameters.name }}
+        repoVisibility: private
+        defaultBranch: main
+        protectDefaultBranch: false
+        topics:
+          - backstage-minikube-app
+    - id: setup
+      name: Preparar CI e iniciar primeiro deploy
+      action: lab:github:bootstrap
+      input:
+        repository: ${{ parameters.name }}
+        commit: ${{ steps.publish.output.commitHash }}
+    - id: dispatch
+      name: Iniciar pipeline
+      action: github:actions:dispatch
+      input:
+        repoUrl: github.com?owner=labs-guigsgbm&repo=${{ parameters.name }}
+        workflowId: ci.yaml
+        branchOrTagName: main
+        returnWorkflowRunDetails: true
+    - id: register
+      name: Registrar no catálogo
+      action: catalog:register
+      input:
+        repoContentsUrl: ${{ steps.publish.output.repoContentsUrl }}
+        catalogInfoPath: /catalog-info.yaml
+    - id: wait
+      name: Aguardar aplicação
+      action: lab:deployment:wait
+      input:
+        repository: ${{ parameters.name }}
+        commit: ${{ steps.publish.output.commitHash }}
+        workflowRunId: ${{ steps.dispatch.output.workflowRunId }}
+  output:
+    links:
+      - title: Repositório
+        url: ${{ steps.publish.output.remoteUrl }}
+      - title: Pipeline
+        url: ${{ steps.wait.output.workflowUrl }}
+      - title: Argo CD
+        url: ${{ steps.wait.output.argoUrl }}
+      - title: Catálogo
+        icon: catalog
+        entityRef: ${{ steps.register.output.entityRef }}
+    text:
+      - title: Acessar a API
+        content: ${{ steps.wait.output.accessCommand }}

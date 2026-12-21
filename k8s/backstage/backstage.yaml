@@ -13,9 +13,10 @@ spec:
       labels:
         app: backstage
     spec:
+      serviceAccountName: backstage
       containers:
         - name: backstage
-          image: backstage:1.0.0
+          image: backstage:golden-path-crypto-fix
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
@@ -25,6 +26,8 @@ spec:
                 name: postgres-secrets
             - secretRef:
                 name: backstage-secrets
+            - secretRef:
+                name: backstage-github-token
 # Uncomment if health checks are enabled in your app:
 # https://backstage.io/docs/plugins/observability#health-checks
 #          readinessProbe:

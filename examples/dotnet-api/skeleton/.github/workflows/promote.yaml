@@ -1,0 +1,88 @@
+{% raw %}
+name: Promover para prd
+
+# Roda quando uma release/hotfix chega à main. Não constrói nada: localiza a
+# imagem já publicada para o commit da release e abre o PR de deploy.
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'deploy/**'
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: Commit da release/hotfix a promover (se o PR não puder ser localizado)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verificar entrega inicial
+        id: state
+        run: |
+          if grep -q '"pending"' deploy/bootstrap-state.json; then
+            echo "pending=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Localizar commit da release
+        id: source
+        if: steps.state.outputs.pending != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.LAB_GITHUB_TOKEN }}
+          REPOSITORY: ${{ github.repository }}
+          MAIN_COMMIT: ${{ github.sha }}
+          INPUT_COMMIT: ${{ inputs.commit }}
+        run: |
+          commit="$INPUT_COMMIT"
+          if [[ -z "$commit" ]]; then
+            commit=$(gh api "repos/$REPOSITORY/commits/$MAIN_COMMIT/pulls" \
+              --jq '[.[] | select(.merged_at != null and (.head.ref | test("^(release|hotfix)/")))][0].head.sha // empty')
+          fi
+          if [[ ! "$commit" =~ ^[a-f0-9]{40}$ ]]; then
+            echo "A main só recebe PRs de release/* ou hotfix/*; commit de origem não encontrado." >&2
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: docker/login-action@v3
+        if: steps.state.outputs.pending != 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Localizar imagem
+        id: image
+        if: steps.state.outputs.pending != 'true'
+        env:
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          image="ghcr.io/${REPOSITORY,,}"
+          digest=$(docker buildx imagetools inspect "$image:$SOURCE_COMMIT" --format '{{.Manifest.Digest}}')
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Promover para prd
+        if: steps.state.outputs.pending != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.LAB_GITHUB_TOKEN }}
+          IMAGE: ${{ steps.image.outputs.name }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+          SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 scripts/promote.py release
+{% endraw %}
