@@ -73,7 +73,7 @@ terminal. Mantenha o Secret ao aplicar a Deployment. Para usar o servidor defini
 o VS Code solicitar:
 
 ```sh
-kubectl -n backstage port-forward svc/backstage 7007:7007
+kubectl -n backstage port-forward svc/backstage 7007:80
 ```
 
 O token cria um principal de serviço, portanto as tasks não ficam associadas a
