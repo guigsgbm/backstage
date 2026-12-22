@@ -2,6 +2,7 @@ import {
   createBackendModule,
   coreServices,
 } from '@backstage/backend-plugin-api';
+import { actionsRegistryServiceRef } from '@backstage/backend-plugin-api/alpha';
 import {
   createTemplateAction,
   scaffolderActionsExtensionPoint,
@@ -17,8 +18,15 @@ const repositoryPattern = /^[a-z]([-a-z0-9]{0,36}[a-z0-9])?$/;
 const commitPattern = /^[a-f0-9]{40}$/;
 
 function validateInput(repository: string, commit: string) {
-  if (!repositoryPattern.test(repository) || !commitPattern.test(commit)) {
+  validateRepository(repository);
+  if (!commitPattern.test(commit)) {
     throw new Error('Invalid repository or commit');
+  }
+}
+
+function validateRepository(repository: string) {
+  if (!repositoryPattern.test(repository)) {
+    throw new Error('Invalid repository');
   }
 }
 
@@ -117,6 +125,10 @@ type Deployment = {
   status?: { observedGeneration?: number; availableReplicas?: number };
 };
 
+type KubernetesRequest = (
+  path: string,
+) => Promise<{ status: number; body: string }>;
+
 function jsonResponse<T>(
   response: { status: number; body: string },
   label: string,
@@ -127,6 +139,47 @@ function jsonResponse<T>(
   return JSON.parse(response.body) as T;
 }
 
+export async function readBusinessAppStatus(
+  repository: string,
+  request: KubernetesRequest = kubernetes,
+) {
+  validateRepository(repository);
+  const [appResponse, deploymentResponse] = await Promise.all([
+    request(
+      `/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/business-${repository}`,
+    ),
+    request(
+      `/apis/apps/v1/namespaces/${namespace}/deployments/${repository}`,
+    ),
+  ]);
+  const app = jsonResponse<Application>(appResponse, 'Argo CD Application');
+  const deployment = jsonResponse<Deployment>(
+    deploymentResponse,
+    'Deployment',
+  );
+  const desiredReplicas = deployment?.spec?.replicas ?? 1;
+  const availableReplicas = deployment?.status?.availableReplicas ?? 0;
+  const generation = deployment?.metadata?.generation;
+  const observedGeneration = deployment?.status?.observedGeneration;
+
+  return {
+    exists: app !== undefined,
+    syncStatus: app?.status?.sync?.status ?? null,
+    revision: app?.status?.sync?.revision ?? null,
+    healthStatus: app?.status?.health?.status ?? null,
+    desiredReplicas,
+    availableReplicas,
+    generationReady:
+      generation !== undefined && observedGeneration === generation,
+    ready:
+      app?.status?.sync?.status === 'Synced' &&
+      app.status.health?.status === 'Healthy' &&
+      generation !== undefined &&
+      observedGeneration === generation &&
+      availableReplicas >= desiredReplicas,
+  };
+}
+
 export const labScaffolderModule = createBackendModule({
   pluginId: 'scaffolder',
   moduleId: 'lab',
@@ -134,9 +187,10 @@ export const labScaffolderModule = createBackendModule({
     registerInit({
       deps: {
         scaffolder: scaffolderActionsExtensionPoint,
+        actionsRegistry: actionsRegistryServiceRef,
         config: coreServices.rootConfig,
       },
-      async init({ scaffolder, config }) {
+      async init({ scaffolder, actionsRegistry, config }) {
         const getToken = () => {
           const githubConfig = config
             .getConfigArray('integrations.github')
@@ -146,6 +200,39 @@ export const labScaffolderModule = createBackendModule({
             throw new Error('GitHub integration token is not configured');
           return token;
         };
+        actionsRegistry.register({
+          name: 'get-business-app-status',
+          title: 'Get business application status',
+          description:
+            'Returns the Argo CD and Kubernetes deployment status for an application created by the .NET weather API template.',
+          attributes: {
+            destructive: false,
+            readOnly: true,
+            idempotent: true,
+          },
+          schema: {
+            input: z =>
+              z.object({
+                repository: z
+                  .string()
+                  .describe('Generated repository and application name'),
+              }),
+            output: z =>
+              z.object({
+                exists: z.boolean(),
+                syncStatus: z.string().nullable(),
+                revision: z.string().nullable(),
+                healthStatus: z.string().nullable(),
+                desiredReplicas: z.number(),
+                availableReplicas: z.number(),
+                generationReady: z.boolean(),
+                ready: z.boolean(),
+              }),
+          },
+          async action({ input }) {
+            return { output: await readBusinessAppStatus(input.repository) };
+          },
+        });
         scaffolder.addActions(
           createTemplateAction({
             id: 'lab:github:bootstrap',
@@ -256,30 +343,11 @@ export const labScaffolderModule = createBackendModule({
                     }
                     deployedRevision = head.sha;
                   }
-                  const appResponse = await kubernetes(
-                    `/apis/argoproj.io/v1alpha1/namespaces/argocd/applications/business-${repository}`,
-                  );
-                  const app = jsonResponse<Application>(
-                    appResponse,
-                    'Argo CD Application',
-                  );
-                  const deploymentResponse = await kubernetes(
-                    `/apis/apps/v1/namespaces/${namespace}/deployments/${repository}`,
-                  );
-                  const deployment = jsonResponse<Deployment>(
-                    deploymentResponse,
-                    'Deployment',
-                  );
-                  const ready =
-                    app?.status?.sync?.status === 'Synced' &&
-                    app.status.sync.revision === deployedRevision &&
-                    app.status.health?.status === 'Healthy' &&
-                    deployment?.metadata?.generation !== undefined &&
-                    deployment.status?.observedGeneration ===
-                      deployment.metadata.generation &&
-                    (deployment.status.availableReplicas ?? 0) >=
-                      (deployment.spec?.replicas ?? 1);
-                  if (ready) {
+                  const status = await readBusinessAppStatus(repository);
+                  if (
+                    status.ready &&
+                    status.revision === deployedRevision
+                  ) {
                     const health = await kubernetes(
                       `/api/v1/namespaces/${namespace}/services/http:${repository}:80/proxy/weatherforecast`,
                     );

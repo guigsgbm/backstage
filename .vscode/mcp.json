@@ -1,0 +1,19 @@
+{
+  "servers": {
+    "backstage-lab": {
+      "type": "http",
+      "url": "http://localhost:7007/api/mcp-actions/v1",
+      "headers": {
+        "Authorization": "Bearer ${input:mcpToken}"
+      }
+    }
+  },
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "mcpToken",
+      "description": "Backstage MCP token",
+      "password": true
+    }
+  ]
+}

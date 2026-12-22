@@ -54,6 +54,40 @@ kubectl -n backstage create secret generic backstage-github-token \
   --from-file=GITHUB_TOKEN=PAT_FILE
 ```
 
+## Acesso MCP pela IDE
+
+O acesso MCP usa um token estático somente para este laboratório. Gere e crie o
+Secret no cluster sem colocar o valor no Git:
+
+```sh
+openssl rand -hex 32
+read -rsp 'Cole o token gerado: ' MCP_TOKEN && echo
+kubectl -n backstage create secret generic backstage-mcp-token \
+  --from-literal=MCP_TOKEN="$MCP_TOKEN"
+unset MCP_TOKEN
+```
+
+Guarde o valor gerado no gerenciador de senhas antes de descartar a saída do
+terminal. Mantenha o Secret ao aplicar a Deployment. Para usar o servidor definido em
+`.vscode/mcp.json`, encaminhe a porta do Service e informe o mesmo token quando
+o VS Code solicitar:
+
+```sh
+kubectl -n backstage port-forward svc/backstage 7007:7007
+```
+
+O token cria um principal de serviço, portanto as tasks não ficam associadas a
+um usuário Backstage. A allowlist do MCP limita as tools ao catálogo, à execução
+de templates e à leitura de tasks e status. Ela não substitui a autorização das
+APIs REST: qualquer pessoa com o token pode acessar diretamente os plugins
+permitidos em `backend.auth.externalAccess`. Use o token apenas por
+port-forward, não exponha o endpoint publicamente e troque o Secret se ele
+vazar.
+
+O servidor expõe somente a lista necessária de ações. O fluxo esperado é pedir
+ao agente para consultar o template `dotnet-weather-api`, executá-lo e
+acompanhar a task até `completed` ou `failed`.
+
 The namespace and restricted Backstage roles are versioned in
 `k8s-platform/clusters/minikube/apps` for the root Argo Application to sync.
 The updated Backstage Deployment and a rebuilt image with the new module must

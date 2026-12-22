@@ -132,9 +132,16 @@ backend:
   # see https://backstage.io/docs/ai/mcp-actions#actions-configuration for more details
   actions:
     pluginSources:
-      - auth
       - catalog
       - scaffolder
+    filter:
+      include:
+        - id: catalog:query-catalog-entities
+        - id: catalog:get-catalog-entity
+        - id: scaffolder:execute-template
+        - id: scaffolder:get-scaffolder-task-logs
+        - id: scaffolder:list-scaffolder-tasks
+        - id: scaffolder:get-business-app-status
   # workingDirectory: /tmp # Use this to configure a working directory for the scaffolder, defaults to the OS temp-dir
 
 integrations:
@@ -246,3 +253,10 @@ permission:
 mcpActions:
   name: 'My Company Backstage' # defaults to "backstage"
   description: 'Tools for managing your software catalog, creating new services from templates, and exploring your developer portal' # optional
+  instructions: >-
+    Before creating an application, query the catalog and inspect
+    template:default/dotnet-weather-api. Only use that template. Ask for the
+    application name and owner if either value is missing. After execution,
+    poll the scaffolder task logs until the task reaches a terminal state. If a
+    task fails, inspect its logs before starting another one; never blindly
+    retry repository creation.
